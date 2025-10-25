@@ -12,7 +12,7 @@ import { useRouter } from 'next/navigation';
 
 export default function HomePage() {
   const [repositories, setRepositories] = useState<any[]>([]);
-  const [selectedRepository, setSelectedRepository] = useState<string | null>(null);
+  const [currentSvnPath, setCurrentSvnPath] = useState<string>('');
   const [logEntries, setLogEntries] = useState<SVNLogEntry[]>([]);
   const [selectedRevisions, setSelectedRevisions] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -33,45 +33,79 @@ export default function HomePage() {
 
   const loadRepositories = async () => {
     try {
-      const repos = await window.dbAPI.getRepositories();
-      setRepositories(repos);
+      const response = await fetch('/api/db/repositories');
+      const data = await response.json();
+      if (data.repositories) {
+        setRepositories(data.repositories);
+      }
     } catch (err: any) {
       setError(`加载仓库列表失败: ${err.message}`);
     }
   };
 
-  const selectRepository = async () => {
+  const validateSvnPath = async (svnPath: string) => {
     try {
-      const path = await window.electronAPI.selectDirectory();
-      if (path) {
-        // 检查是否为有效的SVN仓库
-        const isValid = await window.svnAPI.isValidRepository(path);
-        if (!isValid) {
-          setError('选择的目录不是有效的SVN仓库');
-          return;
-        }
+      const response = await fetch('/api/svn/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ svnPath })
+      });
+      
+      const data = await response.json();
+      return data;
+    } catch (err: any) {
+      return { valid: false, error: err.message };
+    }
+  };
 
-        // 获取仓库信息
-        const info = await window.svnAPI.getRepositoryInfo(path);
-        
-        // 添加到数据库
-        const repoId = await window.dbAPI.addRepository({
-          name: info.url.split('/').pop() || 'Unknown Repository',
-          path: path,
+  const addRepository = async () => {
+    if (!currentSvnPath.trim()) {
+      setError('请输入SVN路径');
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      // 验证SVN路径
+      const validation = await validateSvnPath(currentSvnPath);
+      if (!validation.valid) {
+        setError(validation.error || '无效的SVN仓库路径');
+        return;
+      }
+
+      // 添加到数据库
+      const response = await fetch('/api/db/repositories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: validation.info.url.split('/').pop() || 'Unknown Repository',
+          path: currentSvnPath,
           svn_executable_path: 'svn'
-        });
+        })
+      });
 
-        // 重新加载仓库列表
+      if (response.ok) {
+        setCurrentSvnPath('');
         await loadRepositories();
-        setSelectedRepository(path);
+        setError(null);
+      } else {
+        const data = await response.json();
+        setError(data.error || '添加仓库失败');
       }
     } catch (err: any) {
-      setError(`选择仓库失败: ${err.message}`);
+      setError(`添加仓库失败: ${err.message}`);
+    } finally {
+      setLoading(false);
     }
   };
 
   const loadLogEntries = async () => {
-    if (!selectedRepository) return;
+    if (!currentSvnPath) {
+      setError('请先添加SVN仓库');
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -85,8 +119,18 @@ export default function HomePage() {
         keyword: filters.keyword || undefined
       };
 
-      const entries = await window.svnAPI.getLogEntries(selectedRepository, options);
-      setLogEntries(entries);
+      const response = await fetch('/api/svn/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ svnPath: currentSvnPath, options })
+      });
+
+      const data = await response.json();
+      if (data.entries) {
+        setLogEntries(data.entries);
+      } else {
+        setError(data.error || '加载提交记录失败');
+      }
     } catch (err: any) {
       setError(`加载提交记录失败: ${err.message}`);
     } finally {
@@ -118,9 +162,14 @@ export default function HomePage() {
       return;
     }
 
+    if (!currentSvnPath) {
+      setError('请先添加SVN仓库');
+      return;
+    }
+
     // 跳转到审核页面，传递选中的revision
     const revisionList = Array.from(selectedRevisions);
-    router.push(`/review?revisions=${revisionList.join(',')}&repository=${selectedRepository}`);
+    router.push(`/review?revisions=${revisionList.join(',')}&svnPath=${encodeURIComponent(currentSvnPath)}`);
   };
 
   const formatDate = (dateString: string) => {
@@ -144,30 +193,64 @@ export default function HomePage() {
         <Button onClick={() => router.push('/settings')} variant="outline">
           设置
         </Button>
-      </div>
+        </div>
 
-      {/* 仓库选择 */}
+      {/* SVN仓库配置 */}
       <Card>
         <CardHeader>
-          <CardTitle>选择SVN仓库</CardTitle>
-          <CardDescription>选择一个本地SVN仓库目录开始审核</CardDescription>
+          <CardTitle>SVN仓库配置</CardTitle>
+          <CardDescription>输入SVN仓库路径开始审核</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="flex items-center space-x-4">
-            <Button onClick={selectRepository}>
-              选择仓库目录
+            <Input
+              placeholder="输入SVN仓库路径，例如: /path/to/svn/repo 或 https://svn.example.com/repo"
+              value={currentSvnPath}
+              onChange={(e) => setCurrentSvnPath(e.target.value)}
+              className="flex-1"
+            />
+            <Button onClick={addRepository} disabled={loading}>
+              {loading ? '添加中...' : '添加仓库'}
             </Button>
-            {selectedRepository && (
-              <div className="text-sm text-muted-foreground">
-                当前仓库: {selectedRepository}
-              </div>
-            )}
           </div>
+          {currentSvnPath && (
+            <div className="mt-2 text-sm text-muted-foreground">
+              当前仓库: {currentSvnPath}
+            </div>
+          )}
         </CardContent>
       </Card>
 
+      {/* 已保存的仓库列表 */}
+      {repositories.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>已保存的仓库</CardTitle>
+            <CardDescription>选择已保存的仓库或添加新仓库</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {repositories.map((repo) => (
+                <div
+                  key={repo.id}
+                  className={`p-4 border rounded-lg cursor-pointer transition-colors ${
+                    currentSvnPath === repo.path
+                      ? 'border-blue-500 bg-blue-50'
+                      : 'hover:bg-gray-50'
+                  }`}
+                  onClick={() => setCurrentSvnPath(repo.path)}
+                >
+                  <h3 className="font-medium">{repo.name}</h3>
+                  <p className="text-sm text-muted-foreground truncate">{repo.path}</p>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* 搜索过滤器 */}
-      {selectedRepository && (
+      {currentSvnPath && (
         <Card>
           <CardHeader>
             <CardTitle>搜索过滤器</CardTitle>
@@ -296,12 +379,12 @@ export default function HomePage() {
       )}
 
       {/* 空状态 */}
-      {selectedRepository && logEntries.length === 0 && !loading && (
+      {currentSvnPath && logEntries.length === 0 && !loading && (
         <Card>
           <CardContent className="pt-6">
             <div className="text-center text-muted-foreground">
               没有找到符合条件的提交记录
-            </div>
+        </div>
           </CardContent>
         </Card>
       )}

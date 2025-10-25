@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,25 +20,34 @@ export default function ReviewPage() {
   const [progress, setProgress] = useState(0);
   const [currentReviewing, setCurrentReviewing] = useState<string | null>(null);
 
-  const revisionList = searchParams.get('revisions')?.split(',') || [];
-  const repositoryPath = searchParams.get('repository') || '';
+  const revisionList = useMemo(() => 
+    searchParams.get('revisions')?.split(',') || [], 
+    [searchParams]
+  );
+  const svnPath = useMemo(() => 
+    searchParams.get('svnPath') || '', 
+    [searchParams]
+  );
 
-  useEffect(() => {
-    if (revisionList.length === 0) {
-      router.push('/');
-      return;
-    }
-    loadRevisionDetails();
-  }, [revisionList, repositoryPath]);
-
-  const loadRevisionDetails = async () => {
+  const loadRevisionDetails = useCallback(async () => {
     setLoading(true);
     setError(null);
 
     try {
       const details: SVNRevision[] = [];
       for (const revision of revisionList) {
-        const detail = await window.svnAPI.getRevisionDetails(repositoryPath, revision);
+        const response = await fetch('/api/svn/diff', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ svnPath, revision })
+        });
+        
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || '获取提交详情失败');
+        }
+        
+        const detail = await response.json();
         details.push(detail);
       }
       setRevisions(details);
@@ -47,7 +56,15 @@ export default function ReviewPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [revisionList, svnPath]);
+
+  useEffect(() => {
+    if (revisionList.length === 0) {
+      router.push('/');
+      return;
+    }
+    loadRevisionDetails();
+  }, [revisionList, svnPath, loadRevisionDetails, router]);
 
   const startAIReview = async () => {
     if (revisions.length === 0) return;
@@ -59,10 +76,16 @@ export default function ReviewPage() {
 
     try {
       // 获取默认AI配置和系统提示词
-      const [aiConfig, systemPrompt] = await Promise.all([
-        window.dbAPI.getDefaultAIConfig(),
-        window.dbAPI.getDefaultSystemPrompt()
+      const [aiConfigResponse, systemPromptResponse] = await Promise.all([
+        fetch('/api/db/ai-configs'),
+        fetch('/api/db/system-prompts')
       ]);
+
+      const aiConfigs = await aiConfigResponse.json();
+      const systemPrompts = await systemPromptResponse.json();
+
+      const aiConfig = aiConfigs.configs?.find((config: any) => config.is_default) || aiConfigs.configs?.[0];
+      const systemPrompt = systemPrompts.prompts?.find((prompt: any) => prompt.is_default) || systemPrompts.prompts?.[0];
 
       if (!aiConfig) {
         throw new Error('请先配置AI模型');
@@ -84,8 +107,19 @@ export default function ReviewPage() {
             userPrompt: undefined
           };
 
-          const result = await window.aiAPI.review(context, aiConfig);
-          setReviewResults(prev => new Map(prev.set(revision.revision, result)));
+          const response = await fetch('/api/ai/review', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ context, config: aiConfig })
+          });
+
+          if (!response.ok) {
+            const data = await response.json();
+            throw new Error(data.error || 'AI审核失败');
+          }
+
+          const data = await response.json();
+          setReviewResults(prev => new Map(prev.set(revision.revision, data.result)));
         } catch (err: any) {
           console.error(`审核 ${revision.revision} 失败:`, err);
           // 继续审核其他revision
@@ -142,7 +176,7 @@ export default function ReviewPage() {
 
   const exportReport = () => {
     const report = {
-      repository: repositoryPath,
+      svnPath: svnPath,
       reviewTime: new Date().toISOString(),
       revisions: revisions.map(rev => ({
         revision: rev.revision,
@@ -182,6 +216,9 @@ export default function ReviewPage() {
           <h1 className="text-3xl font-bold">AI代码审核</h1>
           <p className="text-muted-foreground">
             审核 {revisions.length} 个提交记录
+          </p>
+          <p className="text-sm text-muted-foreground">
+            SVN路径: {svnPath}
           </p>
         </div>
         <div className="flex space-x-2">

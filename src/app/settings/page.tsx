@@ -49,14 +49,19 @@ export default function SettingsPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [repos, configs, prompts] = await Promise.all([
-        window.dbAPI.getRepositories(),
-        window.dbAPI.getAIConfigs(),
-        window.dbAPI.getSystemPrompts()
+      const [reposResponse, configsResponse, promptsResponse] = await Promise.all([
+        fetch('/api/db/repositories'),
+        fetch('/api/db/ai-configs'),
+        fetch('/api/db/system-prompts')
       ]);
-      setRepositories(repos);
-      setAIConfigs(configs);
-      setSystemPrompts(prompts);
+      
+      const repos = await reposResponse.json();
+      const configs = await configsResponse.json();
+      const prompts = await promptsResponse.json();
+      
+      setRepositories(repos.repositories || []);
+      setAIConfigs(configs.configs || []);
+      setSystemPrompts(prompts.prompts || []);
     } catch (err: any) {
       setError(`加载配置失败: ${err.message}`);
     } finally {
@@ -71,20 +76,30 @@ export default function SettingsPage() {
     }
 
     try {
-      await window.dbAPI.addAIConfig(newAIConfig);
-      setSuccess('AI配置添加成功');
-      setNewAIConfig({
-        name: '',
-        protocol: 'openai',
-        api_endpoint: 'https://api.openai.com/v1',
-        api_key: '',
-        model_name: 'gpt-4',
-        max_tokens: 4000,
-        temperature: 0.7,
-        timeout: 30000,
-        is_default: false
+      const response = await fetch('/api/db/ai-configs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newAIConfig)
       });
-      loadData();
+      
+      if (response.ok) {
+        setSuccess('AI配置添加成功');
+        setNewAIConfig({
+          name: '',
+          protocol: 'openai',
+          api_endpoint: 'https://api.openai.com/v1',
+          api_key: '',
+          model_name: 'gpt-4',
+          max_tokens: 4000,
+          temperature: 0.7,
+          timeout: 30000,
+          is_default: false
+        });
+        loadData();
+      } else {
+        const data = await response.json();
+        setError(data.error || '添加AI配置失败');
+      }
     } catch (err: any) {
       setError(`添加AI配置失败: ${err.message}`);
     }
@@ -97,15 +112,25 @@ export default function SettingsPage() {
     }
 
     try {
-      await window.dbAPI.addSystemPrompt(newSystemPrompt);
-      setSuccess('系统提示词添加成功');
-      setNewSystemPrompt({
-        name: '',
-        content: '',
-        category: 'general',
-        is_default: false
+      const response = await fetch('/api/db/system-prompts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newSystemPrompt)
       });
-      loadData();
+      
+      if (response.ok) {
+        setSuccess('系统提示词添加成功');
+        setNewSystemPrompt({
+          name: '',
+          content: '',
+          category: 'general',
+          is_default: false
+        });
+        loadData();
+      } else {
+        const data = await response.json();
+        setError(data.error || '添加系统提示词失败');
+      }
     } catch (err: any) {
       setError(`添加系统提示词失败: ${err.message}`);
     }
@@ -115,9 +140,17 @@ export default function SettingsPage() {
     if (!confirm('确定要删除这个仓库吗？')) return;
 
     try {
-      await window.dbAPI.deleteRepository(id);
-      setSuccess('仓库删除成功');
-      loadData();
+      const response = await fetch(`/api/db/repositories?id=${id}`, {
+        method: 'DELETE'
+      });
+      
+      if (response.ok) {
+        setSuccess('仓库删除成功');
+        loadData();
+      } else {
+        const data = await response.json();
+        setError(data.error || '删除仓库失败');
+      }
     } catch (err: any) {
       setError(`删除仓库失败: ${err.message}`);
     }
@@ -125,8 +158,14 @@ export default function SettingsPage() {
 
   const testAIConnection = async (config: AIConfig) => {
     try {
-      const result = await window.aiAPI.testConnection(config);
-      if (result) {
+      const response = await fetch('/api/ai/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ config })
+      });
+      
+      const data = await response.json();
+      if (data.success) {
         setSuccess(`AI连接测试成功: ${config.name}`);
       } else {
         setError(`AI连接测试失败: ${config.name}`);
@@ -141,11 +180,19 @@ export default function SettingsPage() {
       // 先取消所有默认配置
       for (const config of aiConfigs) {
         if (config.is_default) {
-          await window.dbAPI.updateAIConfig(config.id, { is_default: false });
+          await fetch('/api/db/ai-configs', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: config.id, updates: { is_default: false } })
+          });
         }
       }
       // 设置新的默认配置
-      await window.dbAPI.updateAIConfig(id, { is_default: true });
+      await fetch('/api/db/ai-configs', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, updates: { is_default: true } })
+      });
       setSuccess('默认AI配置已更新');
       loadData();
     } catch (err: any) {
@@ -158,11 +205,19 @@ export default function SettingsPage() {
       // 先取消所有默认配置
       for (const prompt of systemPrompts) {
         if (prompt.is_default) {
-          await window.dbAPI.updateSystemPrompt(prompt.id, { is_default: false });
+          await fetch('/api/db/system-prompts', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: prompt.id, updates: { is_default: false } })
+          });
         }
       }
       // 设置新的默认配置
-      await window.dbAPI.updateSystemPrompt(id, { is_default: true });
+      await fetch('/api/db/system-prompts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, updates: { is_default: true } })
+      });
       setSuccess('默认系统提示词已更新');
       loadData();
     } catch (err: any) {
