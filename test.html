@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SVN代码审核系统 - 测试页面</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>SVN代码审核系统</h1>
+        <div id="status" class="status success">
+            ✅ Electron应用已成功启动！
+        </div>
+        <div>
+            <h3>功能测试</h3>
+            <button onclick="testSelectDirectory()">测试选择目录</button>
+            <button onclick="testSVNCommand()">测试SVN命令</button>
+            <button onclick="testDatabase()">测试数据库</button>
+            <button onclick="openNextJS()">打开Next.js应用</button>
+        </div>
+        <div id="result"></div>
+    </div>
+
+    <script>
+        function updateStatus(message, isError = false) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = `status ${isError ? 'error' : 'success'}`;
+        }
+
+        function updateResult(message) {
+            const result = document.getElementById('result');
+            result.innerHTML = `<pre>${message}</pre>`;
+        }
+
+        async function testSelectDirectory() {
+            try {
+                const path = await window.electronAPI.selectDirectory();
+                updateResult(`选择的目录: ${path || '未选择'}`);
+            } catch (error) {
+                updateResult(`错误: ${error.message}`);
+            }
+        }
+
+        async function testSVNCommand() {
+            try {
+                const result = await window.electronAPI.executeSVNCommand('svn --version', process.cwd());
+                updateResult(`SVN命令结果:\n成功: ${result.success}\n输出: ${result.output}\n错误: ${result.error || '无'}`);
+            } catch (error) {
+                updateResult(`错误: ${error.message}`);
+            }
+        }
+
+        async function testDatabase() {
+            try {
+                const repos = await window.dbAPI.getRepositories();
+                updateResult(`数据库测试成功!\n仓库数量: ${repos.length}`);
+            } catch (error) {
+                updateResult(`数据库错误: ${error.message}`);
+            }
+        }
+
+        function openNextJS() {
+            window.open('http://localhost:3001', '_blank');
+        }
+
+        // 页面加载完成后的初始化
+        window.addEventListener('DOMContentLoaded', () => {
+            updateStatus('✅ 测试页面加载完成，所有API已就绪！');
+        });
+    </script>
+</body>
+</html>
